@@ -3,6 +3,8 @@
   var D = window.RATTL_DATA;
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var view = $('#view'), toastEl = $('#toast');
+  // one clock for the whole app; the offset exists so the build's test can move time
+  function nowDate() { return new Date(Date.now() + (window.RATTL_TIME_OFFSET || 0) * 1000); }
 
   /* ---------------- storage helpers ---------------- */
   var store = {
@@ -131,7 +133,7 @@
   }
 
   function nextPrayer() {
-    var now = new Date(), t = timesFor(now), i;
+    var now = nowDate(), t = timesFor(now), i;
     for (i = 0; i < PRAYERS.length; i++) {
       var p = t[PRAYERS[i].key];
       if (p && p > now) return { name: PRAYERS[i].ar, key: PRAYERS[i].key, at: p, today: t };
@@ -270,6 +272,7 @@
     else if (state.tab === 'qibla') renderQibla();
     else if (state.tab === 'adhkar') renderAdhkar();
     else if (state.tab === 'tasbih') renderTasbih();
+    else if (state.tab === 'sermon') renderSermons();
     else renderReciters();
   }
 
@@ -280,7 +283,7 @@
   function renderTimes() {
     clearTicker();
     view.innerHTML = '';
-    var now = new Date(), t = timesFor(now), np = nextPrayer();
+    var now = nowDate(), t = timesFor(now), np = nextPrayer();
 
     var card = el('div', 'card next-card');
     card.appendChild(el('div', 'next-name', 'الصلاة القادمة · ' + np.name));
@@ -292,7 +295,12 @@
     note.style.marginTop = '8px';
     note.textContent = 'مواقيت ' + govCoords().ar + ' — محسوبة على جهازك';
     card.appendChild(note);
+    var hint = el('div', 'tiny muted');
+    hint.id = 'adhanHint';
+    hint.style.marginTop = '6px';
+    card.appendChild(hint);
     view.appendChild(card);
+    refreshAdhanHint();
 
     var list = el('div', 'card times-list');
     var currentKey = null;
@@ -339,7 +347,7 @@
       if (state.tab !== 'times') return clearTicker();
       var n2 = nextPrayer();
       tm.textContent = fmtTime(n2.at);
-      left.textContent = countdownText(n2.at - new Date());
+      left.textContent = countdownText(n2.at - nowDate());
     }, 1000);
   }
 
@@ -575,6 +583,84 @@
     });
   }
 
+
+  /* ---------------- Friday sermons ----------------
+     Texts are quoted verbatim from the published source named on each card.
+     Audio is a prepared slot: no khutbah recording with a clear licence was
+     found, so nothing is downloaded and nothing is invented. When a licensed
+     recording exists, set `audio` on the sermon in data.js and the controls
+     below start working unchanged. */
+  function renderSermons() {
+    clearTicker();
+    view.innerHTML = '';
+
+    var head = el('div', 'card');
+    head.appendChild(el('div', 'section-title', 'خطبة الجمعة'));
+    head.appendChild(el('div', 'hint', 'نصوص خطب منشورة، منقولة بنصّها مع اسم مصدرها. النص محفوظ جوه التطبيق، فبيتقرأ بدون نت. الصوت لسه مش متاح بمصدر ترخيصه واضح.'));
+    view.appendChild(head);
+
+    D.sermons.forEach(function (serm) {
+      var card = el('div', 'card khutbah');
+      var head2 = el('div', 'head');
+      var t = el('div');
+      t.appendChild(el('div', 'ttl', serm.title));
+      t.appendChild(el('div', 'by', serm.by));
+      head2.appendChild(t);
+      card.appendChild(head2);
+
+      var det = document.createElement('details');
+      det.appendChild(el('summary', '', 'اقرأ الخطبة كاملة'));
+      det.appendChild(el('div', 'body', serm.text));
+      var src = el('div', 'src');
+      src.appendChild(document.createTextNode('المصدر: ' + serm.src + ' — ' + serm.license + ' — '));
+      var a = document.createElement('a');
+      a.href = serm.url; a.target = '_blank'; a.rel = 'noopener';
+      a.textContent = serm.url;
+      src.appendChild(a);
+      det.appendChild(src);
+      card.appendChild(det);
+
+      var slot = el('div', 'audio-slot');
+      var info = el('div');
+      if (serm.audio) {
+        info.appendChild(el('div', 't', 'صوت الخطبة'));
+        info.appendChild(el('div', 's', serm.audio.dur + ' · ' + fmtSize(serm.audio.kb)));
+      } else {
+        info.appendChild(el('div', 't', 'الصوت'));
+        info.appendChild(el('div', 's', 'مفيش تسجيل بمصدر ترخيصه واضح، فمكانه فاضي لحد ما يبقى فيه مصدر نضيفه.'));
+      }
+      slot.appendChild(info);
+      if (serm.audio) {
+        var playBtn = el('button', 'mini go', '▶');
+        playBtn.type = 'button';
+        playBtn.addEventListener('click', function () {
+          idbGet('sermon:' + serm.id).then(function (rec) {
+            if (!rec || !rec.blob) return toast('نزّل الصوت الأول');
+            new Audio(URL.createObjectURL(rec.blob)).play().catch(function () {});
+          });
+        });
+        slot.appendChild(playBtn);
+        var dlBtn = el('button', 'mini', 'نزّل');
+        dlBtn.type = 'button';
+        dlBtn.addEventListener('click', function () { toast('التنزيل هيتوصل مع أول تسجيل متاح'); });
+        slot.appendChild(dlBtn);
+      } else {
+        var off = el('button', 'mini', 'مقفول');
+        off.type = 'button';
+        off.disabled = true;
+        off.style.opacity = '.55';
+        slot.appendChild(off);
+      }
+      card.appendChild(slot);
+      view.appendChild(card);
+    });
+
+    var note = el('div', 'card');
+    note.appendChild(el('div', 'section-title', 'عن النصوص'));
+    note.appendChild(el('div', 'hint', 'الخطبة الأولى منقولة من نص منشور على ويكي مصدر، والثانية متن حديث في سنن أبي داود. مفيش خطبة مكتوبة أو معاد صياغتها هنا، ومفيش تسجيل صوتي من مصدر مش معروف ترخيصه.'));
+    view.appendChild(note);
+  }
+
   /* ---- reciters ---- */
   function renderReciters() {
     clearTicker();
@@ -772,9 +858,267 @@
     return o;
   };
 
+
+  /* ---------------- adhan ----------------
+     Friday sermon: reserved, deliberately not built. The section is asked for
+     separately; when its shape is settled it can be added here and in the
+     settings sheet without touching the rest. */
+  var AD = D.adhan;
+  var adhanState = store.get('adhan', {
+    on: false, muezzin: AD[0].id,
+    prayers: ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'], vol: 0.85
+  });
+  if (!adhanState.prayers) adhanState.prayers = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
+  var adhanAudio = document.createElement('audio');
+  adhanAudio.preload = 'auto';
+  adhanAudio.style.display = 'none';
+  document.body.appendChild(adhanAudio);
+  var adhanUrl = null, previewTimer = null, previewing = false;
+
+  function adhanById(id) {
+    return AD.filter(function (a) { return a.id === id; })[0] || AD[0];
+  }
+  function firedKey() { return 'fired:' + todayKey(nowDate()); }
+  function adhanFired() { return store.get(firedKey(), {}); }
+  function markFired(k) { var m = adhanFired(); m[k] = 1; store.set(firedKey(), m); }
+
+  function adhanBanner(show, name) {
+    var b = $('#adhanBanner');
+    if (!b) return;
+    if (name) $('#adhanBannerName').textContent = name;
+    b.classList.toggle('show', !!show);
+  }
+
+  function stopAdhan() {
+    adhanAudio.pause();
+    adhanAudio.currentTime = 0;
+    clearTimeout(previewTimer);
+    previewing = false;
+    adhanBanner(false);
+  }
+
+  function playAdhanSource(id, isPreview) {
+    return idbGet('adhan:' + id).catch(function () { return null; }).then(function (rec) {
+      var useBlob = !!(rec && rec.blob);
+      if (adhanUrl) { URL.revokeObjectURL(adhanUrl); adhanUrl = null; }
+      var src = useBlob ? URL.createObjectURL(rec.blob) : adhanById(id).url;
+      if (useBlob) adhanUrl = src;
+      adhanAudio.src = src;
+      adhanAudio.volume = Math.max(0, Math.min(1, adhanState.vol));
+      previewing = !!isPreview;
+      clearTimeout(previewTimer);
+      if (isPreview) previewTimer = setTimeout(stopAdhan, 12000);
+      var p = adhanAudio.play();
+      if (p && p.catch) p.catch(function () {
+        toast(useBlob ? 'المتصفح منع التشغيل التلقائي' : 'صوت الأذان مش منزّل ومفيش نت');
+        stopAdhan();
+      });
+      return useBlob;
+    });
+  }
+
+  function fireAdhan(prayer) {
+    var a = adhanById(adhanState.muezzin);
+    adhanBanner(true, 'أذان ' + prayer.ar + ' — ' + a.ar);
+    playAdhanSource(adhanState.muezzin, false).then(function (fromDevice) {
+      if (!fromDevice) toast('الأذان بيتشغّل من النت — نزّله يشتغل بدون نت');
+    });
+  }
+
+  function checkAdhan() {
+    if (!adhanState.on) return;
+    if (!adhanAudio.paused) return;
+    var t = timesFor(nowDate()), n = nowDate().getTime(), fired = adhanFired();
+    for (var i = 0; i < PRAYERS.length; i++) {
+      var p = PRAYERS[i];
+      if (p.key === 'sunrise') continue;
+      var at = t[p.key];
+      if (!at) continue;
+      var diff = n - at.getTime();
+      if (diff >= 0 && diff < 120000 && !fired[p.key] && adhanState.prayers.indexOf(p.key) >= 0) {
+        markFired(p.key);
+        fireAdhan(p);
+        break;
+      }
+    }
+  }
+
+  adhanAudio.addEventListener('pause', function () { if (!previewing) adhanBanner(false); });
+  adhanAudio.addEventListener('ended', function () { adhanBanner(false); });
+
+  function refreshAdhanHint() {
+    var h = $('#adhanHint');
+    if (!h) return;
+    if (adhanState.on) {
+      h.textContent = 'الأذان شغال — ' + adhanById(adhanState.muezzin).ar;
+    } else {
+      h.textContent = 'الأذان مقفول — تظبيطه من الجرس فوق';
+    }
+  }
+
+  function openSheet() {
+    $('#sheetBack').classList.add('show');
+    $('#sheet').classList.add('show');
+    renderSheet();
+  }
+  function closeSheet() {
+    $('#sheetBack').classList.remove('show');
+    $('#sheet').classList.remove('show');
+  }
+  $('#sheetBack').addEventListener('click', closeSheet);
+  $('#adhanBtn').addEventListener('click', openSheet);
+  $('#adhanStop').addEventListener('click', stopAdhan);
+
+  function renderSheet() {
+    var body = $('#sheetBody');
+    body.innerHTML = '';
+
+    var row = el('div', 'sheet-row');
+    var lab = el('div');
+    lab.appendChild(el('div', 'lab', 'تشغيل الأذان'));
+    lab.appendChild(el('div', 'sub', adhanState.on
+      ? 'هيشتغل أول ما يدخل وقت الصلاة والتطبيق مفتوح.'
+      : 'مقفول. مش هيطلع أي صوت.'));
+    row.appendChild(lab);
+    var sw = el('button', 'switch' + (adhanState.on ? ' on' : ''));
+    sw.type = 'button';
+    sw.setAttribute('aria-label', 'تشغيل الأذان');
+    sw.appendChild(el('i'));
+    sw.addEventListener('click', function () {
+      adhanState.on = !adhanState.on;
+      store.set('adhan', adhanState);
+      if (!adhanState.on) stopAdhan();
+      renderSheet();
+      refreshAdhanHint();
+    });
+    row.appendChild(sw);
+    body.appendChild(row);
+
+    body.appendChild(el('div', 'section-title', 'الصلوات اللي يأذن لها'));
+    var chips = el('div', 'chips');
+    PRAYERS.forEach(function (p) {
+      if (p.key === 'sunrise') return;
+      var on = adhanState.prayers.indexOf(p.key) >= 0;
+      var c = el('button', on ? 'on' : '', p.ar);
+      c.type = 'button';
+      c.addEventListener('click', function () {
+        var i = adhanState.prayers.indexOf(p.key);
+        if (i >= 0) adhanState.prayers.splice(i, 1); else adhanState.prayers.push(p.key);
+        store.set('adhan', adhanState);
+        renderSheet();
+      });
+      chips.appendChild(c);
+    });
+    body.appendChild(chips);
+
+    body.appendChild(el('div', 'section-title', 'المؤذن'));
+    var list = el('div');
+    body.appendChild(list);
+    idbAll().catch(function () { return {}; }).then(function (all) {
+      list.innerHTML = '';
+      AD.forEach(function (a) {
+        var got = all['adhan:' + a.id];
+        var r = el('div', 'muezzin' + (adhanState.muezzin === a.id ? ' pick' : ''));
+        var info = el('div', 'info');
+        info.appendChild(el('div', 'nm', a.ar));
+        info.appendChild(el('div', 'sub', a.dur + ' · ' + fmtSize(a.kb) + (got ? ' · محفوظ على الجهاز' : ' · لازم تنزّله يشتغل بدون نت')));
+        r.appendChild(info);
+        var pick = el('button', 'mini' + (adhanState.muezzin === a.id ? ' go' : ''), adhanState.muezzin === a.id ? 'مختار' : 'اختار');
+        pick.type = 'button';
+        pick.addEventListener('click', function () {
+          adhanState.muezzin = a.id;
+          store.set('adhan', adhanState);
+          renderSheet();
+          refreshAdhanHint();
+        });
+        r.appendChild(pick);
+        var prev = el('button', 'mini', '▶');
+        prev.type = 'button';
+        prev.setAttribute('aria-label', 'تجربة الصوت');
+        prev.addEventListener('click', function () {
+          adhanState.vol = adhanState.vol;
+          playAdhanSource(a.id, true).then(function (fromDevice) {
+            if (!fromDevice) toast('دي تجربة من النت — نزّل الصوت عشان يشتغل بدون نت');
+          });
+        });
+        r.appendChild(prev);
+        if (got) {
+          var del = el('button', 'mini warn', 'حذف');
+          del.type = 'button';
+          del.addEventListener('click', function () {
+            idbDel('adhan:' + a.id).then(function () { toast('اتمسح صوت ' + a.ar); renderSheet(); });
+          });
+          r.appendChild(del);
+        } else {
+          var dl = el('button', 'mini', 'نزّل');
+          dl.type = 'button';
+          dl.addEventListener('click', function () {
+            dl.disabled = true;
+            dl.textContent = '…';
+            fetch(a.url, { mode: 'cors' }).then(function (resp) {
+              if (!resp.ok) throw new Error('HTTP ' + resp.status);
+              var total = parseInt(resp.headers.get('content-length') || '0', 10) || a.kb * 1024;
+              var reader = resp.body.getReader(), chunks = [], got = 0;
+              function pump() {
+                return reader.read().then(function (x) {
+                  if (x.done) return;
+                  chunks.push(x.value); got += x.value.length;
+                  dl.textContent = Math.round(got / total * 100) + '%';
+                  return pump();
+                });
+              }
+              return pump().then(function () {
+                var blob = new Blob(chunks, { type: 'audio/mpeg' });
+                return idbPut('adhan:' + a.id, { blob: blob, size: blob.size, at: Date.now() });
+              });
+            }).then(function () {
+              toast('اتنزّل صوت ' + a.ar + ' — ' + fmtSize(a.kb));
+              renderSheet();
+            }).catch(function (e) {
+              dl.disabled = false;
+              dl.textContent = 'نزّل';
+              var q = e && (e.name === 'QuotaExceededError' || /quota/i.test(e.message || ''));
+              toast(q ? 'مساحة المتصفح مليت. امسح صوت مش محتاجه.' : 'النزيل فشل: ' + (e.message || e.name), 4000);
+            });
+          });
+          r.appendChild(dl);
+        }
+        list.appendChild(r);
+      });
+
+      var volRow = el('div');
+      volRow.appendChild(el('div', 'section-title', 'الصوت'));
+      var vol = document.createElement('input');
+      vol.type = 'range'; vol.className = 'vol'; vol.min = 0; vol.max = 100;
+      vol.value = Math.round(adhanState.vol * 100);
+      vol.setAttribute('aria-label', 'مستوى صوت الأذان');
+      vol.addEventListener('input', function () {
+        adhanState.vol = parseInt(vol.value, 10) / 100;
+        adhanAudio.volume = adhanState.vol;
+        store.set('adhan', adhanState);
+      });
+      volRow.appendChild(vol);
+      var testRow = el('div', 'row');
+      var test = el('button', 'btn ghost', 'جرّب الصوت ١٢ ثانية');
+      test.type = 'button';
+      test.addEventListener('click', function () { playAdhanSource(adhanState.muezzin, true); });
+      var stop = el('button', 'btn ghost', 'إيقاف');
+      stop.type = 'button';
+      stop.addEventListener('click', stopAdhan);
+      testRow.appendChild(test);
+      testRow.appendChild(stop);
+      volRow.appendChild(testRow);
+      volRow.appendChild(el('div', 'tiny muted', 'الصوت من archive.org — تسجيلات موقوفة للملكية العامة (Public Domain Mark 1.0)، ومنها أذان ناصر القطامي وماجد الحمذاني وأحمد العمادي ومشاري العفاسي ومختار حاج سليمان.'));
+      body.appendChild(volRow);
+    });
+  }
+
   /* ---------------- boot ---------------- */
   applyTheme();
   render();
+  refreshAdhanHint();
+  checkAdhan();
+  setInterval(checkAdhan, 1000);
 
   if ('serviceWorker' in navigator && !window.RATTL_SINGLE && location.protocol.indexOf('http') === 0) {
     window.addEventListener('load', function () {
