@@ -1,12 +1,11 @@
-var CACHE = 'rattl-v1';
-var ASSETS = ['./', './index.html', './style.css', './app.js', './data.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+var CACHE = 'rattl-v2-0f94a8ffb7';
+var VER = 'v2-0f94a8ffb7';
+var ASSETS = ['./', './index.html', './style.css?v=' + VER, './app.js?v=' + VER, './data.js?v=' + VER, './manifest.webmanifest?v=' + VER, './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(
     caches.open(CACHE).then(function (c) {
-      return Promise.all(ASSETS.map(function (u) {
-        return c.add(u).catch(function () {});
-      }));
+      return Promise.all(ASSETS.map(function (u) { return c.add(u).catch(function () {}); }));
     }).then(function () { return self.skipWaiting(); })
   );
 });
@@ -19,32 +18,44 @@ self.addEventListener('activate', function (e) {
   );
 });
 
+// The app shell (html/js/css/json) is network-first: a returning visitor always
+// gets the deployed version when online, and the copy stored by this worker's own
+// install when offline. Icons and other assets stay cache-first.
 self.addEventListener('fetch', function (e) {
   var req = e.request;
   if (req.method !== 'GET') return;
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  if (req.mode === 'navigate') {
+  var shell = req.mode === 'navigate' ||
+    /\.(html|js|css|json|webmanifest)$/.test(url.pathname) ||
+    url.pathname.slice(-1) === '/';
+
+  if (shell) {
     e.respondWith(
       fetch(req).then(function (r) {
         var cp = r.clone();
-        caches.open(CACHE).then(function (c) { c.put('./index.html', cp); });
+        caches.open(CACHE).then(function (c) { c.put(req, cp); });
         return r;
-      }).catch(function () { return caches.match('./index.html'); })
+      }).catch(function () {
+        return caches.open(CACHE).then(function (c) {
+          return c.match(req, { ignoreSearch: true }).then(function (hit) {
+            return hit || c.match('./index.html');
+          });
+        });
+      })
     );
     return;
   }
 
   e.respondWith(
-    caches.match(req).then(function (hit) {
-      if (hit) return hit;
-      return fetch(req).then(function (r) {
-        if (r && r.ok && r.type === 'basic') {
-          var cp = r.clone();
-          caches.open(CACHE).then(function (c) { c.put(req, cp); });
-        }
-        return r;
+    caches.open(CACHE).then(function (c) {
+      return c.match(req).then(function (hit) {
+        if (hit) return hit;
+        return fetch(req).then(function (r) {
+          if (r && r.ok && r.type === 'basic') { var cp = r.clone(); c.put(req, cp); }
+          return r;
+        });
       });
     })
   );
